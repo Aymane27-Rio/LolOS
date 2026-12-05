@@ -45,8 +45,10 @@ cryptographic identity, and multi-user policy are outside the current scope.
 4. Add a syscall entry path with a documented ABI and safe privilege-transition
    stacks before enabling general user programs. A fixed ring-3 probe now checks
    the initial `write`/`exit` ABI; it is not a process or isolation boundary.
-5. Port allocation and ELF loading only after range validation, page ownership,
-   user address limits, and permission handling are specified and reviewed.
+5. Establish page ownership before porting allocation and ELF loading. The PMM
+   now separates generic, page-table, and user-frame ownership; user frames
+   have one explicit mapping at a time and must be unmapped before release.
+   This is a shared-root primitive, not a process address space.
 6. Add malformed-input tests, emulator boot coverage, and targeted fuzzing for
    parsers and syscall boundaries before describing isolation as reliable.
 
@@ -68,8 +70,12 @@ entries. It derives page-aligned usable ranges after merging overlaps and
 excluding non-usable entries, the first MiB, the kernel image, and the boot-info
 block. Multiboot module tags are bounds-checked and each module's physical
 range is excluded as well. A bitmap physical page allocator consumes those
-ranges below the first-GiB mapping limit and zeros pages before returning them.
-It is currently single-CPU and has no interrupt or SMP locking. The boot-info
+ranges below the first-GiB mapping limit, tracks page-table and user-frame
+ownership, and zeros pages on allocation and release. It is currently
+single-CPU and has no interrupt or SMP locking. User frames can be mapped once
+at an explicit user address; unmapping returns the still-owned frame and
+reclaims empty intermediate page tables. General address-space management and
+multiple processes are not implemented. The boot-info
 pointer must fall within the bootstrap map while it is parsed; boot-info and
 module pages are unmapped afterward. The x86_64 checkpoint installs handlers
 for processor exception vectors 0 through 31, logs the exception frame and
@@ -81,6 +87,7 @@ read-only executable text, read-only NX data, and an allocated writable NX
 stack page with an absent guard page. It uses two documented syscalls. Its
 `write` implementation checks every user page and copies through a bounded
 kernel buffer; it does not provide general processes, scheduling, or a
-reusable user allocator. This checkpoint has no
-mapping for physical memory above 1 GiB, MMIO/device windows, dynamic mappings,
-external interrupt handling, filesystems, or a security boundary.
+reusable user allocator. User mappings still share the kernel's single page-
+table root. This checkpoint has no mapping for physical memory above 1 GiB,
+MMIO/device windows, general address spaces, external interrupt handling,
+filesystems, or a security boundary.

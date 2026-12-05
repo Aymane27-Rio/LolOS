@@ -8,6 +8,9 @@
 
 static uint8_t managed_bitmap[X64_PMM_BITMAP_BYTES];
 static uint8_t allocated_bitmap[X64_PMM_BITMAP_BYTES];
+static uint8_t page_table_bitmap[X64_PMM_BITMAP_BYTES];
+static uint8_t user_page_bitmap[X64_PMM_BITMAP_BYTES];
+static uint8_t user_mapped_bitmap[X64_PMM_BITMAP_BYTES];
 static uint32_t managed_page_count;
 static uint32_t free_page_count;
 static uint32_t allocated_page_count;
@@ -73,6 +76,9 @@ int x64_pmm_init(void)
     for (index = 0u; index < X64_PMM_BITMAP_BYTES; index++) {
         managed_bitmap[index] = 0u;
         allocated_bitmap[index] = 0u;
+        page_table_bitmap[index] = 0u;
+        user_page_bitmap[index] = 0u;
+        user_mapped_bitmap[index] = 0u;
     }
     serial_write("PMM: allocator bitmaps cleared.\n");
 
@@ -177,7 +183,105 @@ uint64_t x64_pmm_allocate_page(void)
     return 0u;
 }
 
-int x64_pmm_free_page(uint64_t physical_address)
+int x64_pmm_is_page_allocated(uint64_t physical_address)
+{
+    uint32_t page;
+
+    if (!allocator_initialized ||
+        (physical_address & (X64_PMM_PAGE_SIZE - 1u)) != 0u ||
+        physical_address >= X64_PMM_IDENTITY_LIMIT) {
+        return 0;
+    }
+    page = (uint32_t)(physical_address / X64_PMM_PAGE_SIZE);
+    return bitmap_test(managed_bitmap, page) &&
+           bitmap_test(allocated_bitmap, page);
+}
+
+int x64_pmm_claim_page_table(uint64_t physical_address)
+{
+    uint32_t page;
+
+    if (!x64_pmm_is_page_allocated(physical_address)) {
+        return 0;
+    }
+    page = (uint32_t)(physical_address / X64_PMM_PAGE_SIZE);
+    if (bitmap_test(page_table_bitmap, page) ||
+        bitmap_test(user_page_bitmap, page)) {
+        return 0;
+    }
+    bitmap_set(page_table_bitmap, page);
+    return 1;
+}
+
+int x64_pmm_claim_user_page(uint64_t physical_address)
+{
+    uint32_t page;
+
+    if (!x64_pmm_is_page_allocated(physical_address)) {
+        return 0;
+    }
+    page = (uint32_t)(physical_address / X64_PMM_PAGE_SIZE);
+    if (bitmap_test(page_table_bitmap, page) ||
+        bitmap_test(user_page_bitmap, page)) {
+        return 0;
+    }
+    bitmap_set(user_page_bitmap, page);
+    return 1;
+}
+
+int x64_pmm_is_user_page(uint64_t physical_address)
+{
+    uint32_t page;
+
+    if (!x64_pmm_is_page_allocated(physical_address)) {
+        return 0;
+    }
+    page = (uint32_t)(physical_address / X64_PMM_PAGE_SIZE);
+    return bitmap_test(user_page_bitmap, page);
+}
+
+int x64_pmm_mark_user_page_mapped(uint64_t physical_address)
+{
+    uint32_t page;
+
+    if (!x64_pmm_is_user_page(physical_address)) {
+        return 0;
+    }
+    page = (uint32_t)(physical_address / X64_PMM_PAGE_SIZE);
+    if (bitmap_test(user_mapped_bitmap, page)) {
+        return 0;
+    }
+    bitmap_set(user_mapped_bitmap, page);
+    return 1;
+}
+
+int x64_pmm_mark_user_page_unmapped(uint64_t physical_address)
+{
+    uint32_t page;
+
+    if (!x64_pmm_is_user_page(physical_address)) {
+        return 0;
+    }
+    page = (uint32_t)(physical_address / X64_PMM_PAGE_SIZE);
+    if (!bitmap_test(user_mapped_bitmap, page)) {
+        return 0;
+    }
+    bitmap_clear(user_mapped_bitmap, page);
+    return 1;
+}
+
+int x64_pmm_is_user_page_mapped(uint64_t physical_address)
+{
+    uint32_t page;
+
+    if (!x64_pmm_is_user_page(physical_address)) {
+        return 0;
+    }
+    page = (uint32_t)(physical_address / X64_PMM_PAGE_SIZE);
+    return bitmap_test(user_mapped_bitmap, page);
+}
+
+static int free_page_with_owner(uint64_t physical_address, int page_table)
 {
     uint32_t page;
 
@@ -188,17 +292,33 @@ int x64_pmm_free_page(uint64_t physical_address)
     }
     page = (uint32_t)(physical_address / X64_PMM_PAGE_SIZE);
     if (!bitmap_test(managed_bitmap, page) ||
-        !bitmap_test(allocated_bitmap, page)) {
+        !bitmap_test(allocated_bitmap, page) ||
+        bitmap_test(page_table_bitmap, page) != (page_table != 0) ||
+        bitmap_test(user_mapped_bitmap, page)) {
         return 0;
     }
 
+    zero_physical_page(physical_address);
     bitmap_clear(allocated_bitmap, page);
+    bitmap_clear(page_table_bitmap, page);
+    bitmap_clear(user_page_bitmap, page);
+    bitmap_clear(user_mapped_bitmap, page);
     allocated_page_count--;
     free_page_count++;
     if (page < next_search_page) {
         next_search_page = page;
     }
     return 1;
+}
+
+int x64_pmm_free_page(uint64_t physical_address)
+{
+    return free_page_with_owner(physical_address, 0);
+}
+
+int x64_pmm_free_page_table(uint64_t physical_address)
+{
+    return free_page_with_owner(physical_address, 1);
 }
 
 void x64_pmm_get_stats(struct x64_pmm_stats *stats)
@@ -263,7 +383,8 @@ int x64_pmm_self_test(void)
 
     first_freed = x64_pmm_free_page(first_page);
     second_freed = x64_pmm_free_page(second_page);
-    if (!first_freed || !second_freed) {
+    if (!first_freed || !second_freed || !page_is_zero(first_page) ||
+        !page_is_zero(second_page)) {
         passed = 0;
     }
 

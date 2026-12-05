@@ -32,12 +32,13 @@ The `x86_64-iso` target builds a separate Multiboot 2 image with a polled COM1
 command prompt. Type `help` for the available commands. The prompt supports
 basic line editing, raw memory-map inspection with `memmap`, normalized
 page-aligned ranges with `memmap usable`, module reservations with `modules`,
-page-table statistics with `paging`, a fixed ring-3 syscall probe with
-`user-test`, and page allocator status/self-test commands with `pmm` and
-`pmm selftest`. The allocator returns pages below the
-1 GiB identity-map limit, zeroes each page, and excludes the kernel, boot-info
-block, low memory, non-usable ranges, and Multiboot modules. It is a single-CPU
-bring-up allocator without interrupt or SMP locking. The x86_64 kernel
+page-table statistics with `paging`, user-frame lifecycle checks with
+`user-page-test`, a fixed ring-3 syscall probe with `user-test`, and page
+allocator status/self-test commands with `pmm` and `pmm selftest`. The allocator
+returns pages below the 1 GiB identity-map limit, zeroes each page on allocation
+and release, and excludes the kernel, boot-info block, low memory, non-usable
+ranges, and Multiboot modules. It tracks page-table and user-frame ownership
+and remains single-CPU, without interrupt or SMP locking. The x86_64 kernel
 deliberately does not reuse the 32-bit kernel.
 
 The bootstrap identity map is replaced after memory-map normalization by a
@@ -45,10 +46,15 @@ runtime 4 KiB identity map for the kernel image and usable RAM below 1 GiB.
 Kernel text is read-only and executable; kernel data and usable RAM are
 supervisor writable and NX. Read-only kernel data is supervisor read-only and
 NX. Low memory, reserved ranges, boot modules, boot-info memory, and guard
-pages are unmapped. The bootstrap stack and three exception IST stacks have
-one-page guards. `exception-test lowmem|guard|ro|nx` deliberately triggers
-page faults to exercise those protections. This layout does not yet map RAM
-above 1 GiB, MMIO/device windows, dynamic regions, or user pages. The compiler
+pages are unmapped. The bootstrap stack, syscall stack, and three exception IST
+stacks each have a one-page guard. `exception-test lowmem|guard|ro|nx`
+deliberately triggers page faults to exercise those protections. The fixed
+ring-3 probe has explicit text/data mappings and a separate user stack.
+`user-page-test` checks that a claimed user frame can be mapped once, validated,
+unmapped, and returned with empty page-table levels reclaimed. This primitive
+uses the shared kernel page-table root; it does not provide per-process memory
+management. The kernel does not yet map RAM above 1 GiB or MMIO/device windows,
+and has no general address-space manager or user-program loader. The compiler
 disables builtins, PIE/PIC,
 stack-protector instrumentation without a kernel runtime, unwind metadata, and
 the x86_64 red zone. These settings make freestanding assumptions explicit;
@@ -59,7 +65,8 @@ The experimental syscall ABI is documented in
 [`arch/x86_64/SYSCALL_ABI.md`](arch/x86_64/SYSCALL_ABI.md). `user-test` enters a
 fixed ring-3 probe that checks `write`, invalid pointers, unknown syscall
 numbers, and `exit`; it does not load arbitrary programs or establish a general
-security boundary.
+security boundary. User-frame ownership and the single-mapping lifecycle are
+documented in [`arch/x86_64/USER_MEMORY.md`](arch/x86_64/USER_MEMORY.md).
 
 The x86_64 kernel also installs handlers for processor exception vectors 0–31
 and a TSS with dedicated guarded stacks for double fault, NMI, and machine
@@ -91,7 +98,8 @@ Clone the repository and use the included Makefile:
    ```
    Use the terminal attached to QEMU's serial port. Type `help` to list
    commands such as `info`, `memmap`, `memmap usable`, `modules`, `paging`,
-   `pmm`, `pmm selftest`, `exception-test`, `echo`, `clear`, and `halt`. The
+   `user-page-test`, `user-test`, `pmm`, `pmm selftest`, `exception-test`,
+   `echo`, `clear`, and `halt`. The
    exception tests intentionally halt the kernel after reporting the fault.
    QEMU's video
    display is hidden because this checkpoint has no graphics console yet.
@@ -141,9 +149,10 @@ qemu-system-i386 -cdrom lolos-32bit-reference.iso
 ```
 
 Both images are experimental. The x86_64 image is a ring-0 bring-up console;
-its physical page allocator only serves the temporary identity-mapped first
-GiB and is not yet used for page-table construction or user memory. Neither
-image should be treated as a secure or
-general-purpose operating system. See [SECURITY.md](SECURITY.md) and the notes
+its physical page allocator serves only the identity-mapped first GiB and
+supports page-table construction plus the fixed probe's user pages. It does
+not yet provide per-process address spaces or general user-program loading.
+Neither image should be treated as a secure or general-purpose operating
+system. See [SECURITY.md](SECURITY.md) and the notes
 attached to each prerelease. The maintainer release steps are in
 [RELEASING.md](RELEASING.md).

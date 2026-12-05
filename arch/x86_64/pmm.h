@@ -16,7 +16,17 @@ struct x64_pmm_stats {
 
 int x64_pmm_init(void);
 uint64_t x64_pmm_allocate_page(void);
+int x64_pmm_is_page_allocated(uint64_t physical_address);
+/* Claim an allocated untyped frame for exactly one subsystem. */
+int x64_pmm_claim_page_table(uint64_t physical_address);
+int x64_pmm_claim_user_page(uint64_t physical_address);
+int x64_pmm_is_user_page(uint64_t physical_address);
+/* Each user frame supports one mapping; it must be unmapped before release. */
+int x64_pmm_mark_user_page_mapped(uint64_t physical_address);
+int x64_pmm_mark_user_page_unmapped(uint64_t physical_address);
+int x64_pmm_is_user_page_mapped(uint64_t physical_address);
 int x64_pmm_free_page(uint64_t physical_address);
+int x64_pmm_free_page_table(uint64_t physical_address);
 void x64_pmm_get_stats(struct x64_pmm_stats *stats);
 int x64_pmm_self_test(void);
 
