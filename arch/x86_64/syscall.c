@@ -70,9 +70,16 @@ int x64_syscall_init(void)
     uint64_t star;
     uint64_t efer;
 
-    if (stack_physical == 0u ||
-        !x64_page_table_map_user_page(X64_USER_STACK_PAGE,
+    if (stack_physical == 0u) {
+        return 0;
+    }
+    if (!x64_pmm_claim_user_page(stack_physical)) {
+        (void)x64_pmm_free_page(stack_physical);
+        return 0;
+    }
+    if (!x64_page_table_map_user_page(X64_USER_STACK_PAGE,
                                       stack_physical, 1, 0)) {
+        (void)x64_pmm_free_page(stack_physical);
         return 0;
     }
 

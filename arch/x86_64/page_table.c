@@ -12,6 +12,7 @@
 #define X64_PAGE_ADDRESS_MASK 0x000FFFFFFFFFF000ULL
 #define X64_PAGE_MASK ((uint64_t)X64_PMM_PAGE_SIZE - 1u)
 #define X64_USER_CANONICAL_LIMIT 0x0000800000000000ULL
+#define X64_USER_MAP_TEST_ADDRESS 0x0000000080000000ULL
 
 extern unsigned char __kernel_start[];
 extern unsigned char __kernel_end[];
@@ -36,7 +37,11 @@ static uint64_t allocate_table_page(void)
     uint64_t physical = x64_pmm_allocate_page();
 
     if (physical == 0u || (physical & X64_PAGE_MASK) != 0u ||
-        physical >= X64_PMM_IDENTITY_LIMIT) {
+        physical >= X64_PMM_IDENTITY_LIMIT ||
+        !x64_pmm_claim_page_table(physical)) {
+        if (physical != 0u) {
+            (void)x64_pmm_free_page(physical);
+        }
         return 0u;
     }
     page_table_stats.table_pages++;
@@ -249,6 +254,83 @@ void x64_page_table_get_stats(struct x64_page_table_stats *stats)
     *stats = page_table_stats;
 }
 
+static int page_table_is_empty(const uint64_t *table)
+{
+    uint32_t index;
+
+    for (index = 0u; index < 512u; index++) {
+        if ((table[index] & X64_PAGE_PRESENT) != 0u) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int release_empty_table(uint64_t *parent, uint32_t index)
+{
+    uint64_t entry = parent[index];
+    uint64_t physical;
+    const uint64_t *child;
+
+    if ((entry & X64_PAGE_PRESENT) == 0u ||
+        (entry & X64_PAGE_LARGE) != 0u) {
+        return 0;
+    }
+    physical = entry & X64_PAGE_ADDRESS_MASK;
+    child = (const uint64_t *)(uintptr_t)physical;
+    if (!page_table_is_empty(child)) {
+        return 0;
+    }
+
+    parent[index] = 0u;
+    if (!x64_pmm_free_page_table(physical)) {
+        parent[index] = entry;
+        return 0;
+    }
+    if (page_table_stats.table_pages != 0u) {
+        page_table_stats.table_pages--;
+    }
+    return 1;
+}
+
+static void prune_empty_user_tables(uint64_t *root, uint64_t virtual_address)
+{
+    uint32_t pml4_index = (uint32_t)((virtual_address >> 39) & 0x1FFu);
+    uint32_t pdpt_index = (uint32_t)((virtual_address >> 30) & 0x1FFu);
+    uint32_t pd_index = (uint32_t)((virtual_address >> 21) & 0x1FFu);
+    uint64_t entry = root[pml4_index];
+    uint64_t *pdpt;
+    uint64_t *page_directory;
+
+    if ((entry & X64_PAGE_PRESENT) == 0u ||
+        (entry & X64_PAGE_LARGE) != 0u) {
+        return;
+    }
+    pdpt = (uint64_t *)(uintptr_t)(entry & X64_PAGE_ADDRESS_MASK);
+    entry = pdpt[pdpt_index];
+    if ((entry & X64_PAGE_PRESENT) != 0u &&
+        (entry & X64_PAGE_LARGE) == 0u) {
+        page_directory =
+            (uint64_t *)(uintptr_t)(entry & X64_PAGE_ADDRESS_MASK);
+        entry = page_directory[pd_index];
+        if ((entry & X64_PAGE_PRESENT) != 0u &&
+            (entry & X64_PAGE_LARGE) == 0u) {
+            const uint64_t *page_table =
+                (const uint64_t *)(uintptr_t)(entry & X64_PAGE_ADDRESS_MASK);
+
+            if (page_table_is_empty(page_table)) {
+                (void)release_empty_table(page_directory, pd_index);
+            }
+        }
+        if (page_table_is_empty(page_directory)) {
+            (void)release_empty_table(pdpt, pdpt_index);
+        }
+    }
+    if (page_table_is_empty(pdpt)) {
+        (void)release_empty_table(root, pml4_index);
+    }
+}
+
 int x64_page_table_map_user_page(uint64_t virtual_address,
                                 uint64_t physical_address,
                                 int writable, int executable)
@@ -265,6 +347,12 @@ int x64_page_table_map_user_page(uint64_t virtual_address,
         physical_address >= X64_PMM_IDENTITY_LIMIT) {
         return 0;
     }
+    if (!x64_pmm_is_user_page(physical_address)) {
+        return 0;
+    }
+    if (!x64_pmm_mark_user_page_mapped(physical_address)) {
+        return 0;
+    }
     if (writable) {
         flags |= X64_PAGE_WRITABLE;
     }
@@ -274,9 +362,69 @@ int x64_page_table_map_user_page(uint64_t virtual_address,
 
     root = (uint64_t *)(uintptr_t)page_table_stats.root_physical;
     if (!map_page(root, virtual_address, physical_address, flags)) {
+        (void)x64_pmm_mark_user_page_unmapped(physical_address);
+        prune_empty_user_tables(root, virtual_address);
         return 0;
     }
     __asm__ volatile ("invlpg (%0)" : : "r"(virtual_address) : "memory");
+    return 1;
+}
+
+int x64_page_table_unmap_user_page(uint64_t virtual_address,
+                                  uint64_t *physical_address_out)
+{
+    uint32_t pml4_index = (uint32_t)((virtual_address >> 39) & 0x1FFu);
+    uint32_t pdpt_index = (uint32_t)((virtual_address >> 30) & 0x1FFu);
+    uint32_t pd_index = (uint32_t)((virtual_address >> 21) & 0x1FFu);
+    uint32_t pt_index = (uint32_t)((virtual_address >> 12) & 0x1FFu);
+    uint64_t required = X64_PAGE_PRESENT | X64_PAGE_USER;
+    uint64_t *root;
+    uint64_t *pdpt;
+    uint64_t *page_directory;
+    uint64_t *page_table;
+    uint64_t entry;
+    uint64_t physical_address;
+
+    if (!page_table_initialized || physical_address_out == 0 ||
+        virtual_address >= X64_USER_CANONICAL_LIMIT ||
+        (virtual_address & X64_PAGE_MASK) != 0u) {
+        return 0;
+    }
+    root = (uint64_t *)(uintptr_t)page_table_stats.root_physical;
+    entry = root[pml4_index];
+    if ((entry & required) != required ||
+        (entry & X64_PAGE_LARGE) != 0u) {
+        return 0;
+    }
+    pdpt = (uint64_t *)(uintptr_t)(entry & X64_PAGE_ADDRESS_MASK);
+    entry = pdpt[pdpt_index];
+    if ((entry & required) != required ||
+        (entry & X64_PAGE_LARGE) != 0u) {
+        return 0;
+    }
+    page_directory = (uint64_t *)(uintptr_t)(entry & X64_PAGE_ADDRESS_MASK);
+    entry = page_directory[pd_index];
+    if ((entry & required) != required ||
+        (entry & X64_PAGE_LARGE) != 0u) {
+        return 0;
+    }
+    page_table = (uint64_t *)(uintptr_t)(entry & X64_PAGE_ADDRESS_MASK);
+    entry = page_table[pt_index];
+    if ((entry & required) != required) {
+        return 0;
+    }
+    physical_address = entry & X64_PAGE_ADDRESS_MASK;
+    if (!x64_pmm_is_user_page_mapped(physical_address)) {
+        return 0;
+    }
+
+    if (!x64_pmm_mark_user_page_unmapped(physical_address)) {
+        return 0;
+    }
+    page_table[pt_index] = 0u;
+    __asm__ volatile ("invlpg (%0)" : : "r"(virtual_address) : "memory");
+    *physical_address_out = physical_address;
+    prune_empty_user_tables(root, virtual_address);
     return 1;
 }
 
@@ -342,4 +490,102 @@ int x64_page_table_validate_user_range(uint64_t address, uint64_t length,
         }
     }
     return 1;
+}
+
+int x64_page_table_user_mapping_self_test(void)
+{
+    struct x64_pmm_stats pmm_before;
+    struct x64_pmm_stats pmm_after;
+    struct x64_page_table_stats page_tables_before;
+    struct x64_page_table_stats page_tables_after;
+    uint64_t physical_address;
+    uint64_t unmapped_physical_address;
+    int mapping_active = 0;
+    int frame_freed = 0;
+    int passed = 0;
+
+    if (!page_table_initialized) {
+        return 0;
+    }
+    if (x64_pmm_is_user_page(page_table_stats.root_physical)) {
+        return 0;
+    }
+    x64_pmm_get_stats(&pmm_before);
+    x64_page_table_get_stats(&page_tables_before);
+
+    physical_address = x64_pmm_allocate_page();
+    if (physical_address == 0u) {
+        return 0;
+    }
+    if (x64_pmm_is_user_page(physical_address) ||
+        !x64_pmm_claim_user_page(physical_address)) {
+        (void)x64_pmm_free_page(physical_address);
+        return 0;
+    }
+
+    if (x64_page_table_validate_user_range(X64_USER_MAP_TEST_ADDRESS,
+                                           X64_PMM_PAGE_SIZE, 0) ||
+        !x64_page_table_map_user_page(X64_USER_MAP_TEST_ADDRESS,
+                                      physical_address, 1, 0)) {
+        goto done;
+    }
+    mapping_active = 1;
+    if (!x64_page_table_validate_user_range(X64_USER_MAP_TEST_ADDRESS,
+                                            X64_PMM_PAGE_SIZE, 0) ||
+        !x64_page_table_validate_user_range(X64_USER_MAP_TEST_ADDRESS,
+                                            X64_PMM_PAGE_SIZE, 1) ||
+        !x64_pmm_is_user_page_mapped(physical_address) ||
+        x64_page_table_map_user_page(X64_USER_MAP_TEST_ADDRESS +
+                                         X64_PMM_PAGE_SIZE,
+                                     physical_address, 1, 0) ||
+        x64_page_table_validate_user_range(X64_USER_MAP_TEST_ADDRESS,
+                                           X64_PMM_PAGE_SIZE + 1u, 0)) {
+        goto done;
+    }
+    if (!x64_page_table_unmap_user_page(X64_USER_MAP_TEST_ADDRESS,
+                                        &unmapped_physical_address)) {
+        goto done;
+    }
+    mapping_active = 0;
+    if (unmapped_physical_address != physical_address) {
+        if (x64_pmm_is_user_page(unmapped_physical_address)) {
+            (void)x64_pmm_free_page(unmapped_physical_address);
+        }
+        goto done;
+    }
+    if (x64_page_table_validate_user_range(X64_USER_MAP_TEST_ADDRESS,
+                                           X64_PMM_PAGE_SIZE, 0) ||
+        x64_pmm_is_user_page_mapped(physical_address) ||
+        !x64_pmm_free_page(unmapped_physical_address)) {
+        goto done;
+    }
+    frame_freed = 1;
+    if (x64_pmm_is_page_allocated(physical_address) ||
+        x64_page_table_unmap_user_page(X64_USER_MAP_TEST_ADDRESS,
+                                       &unmapped_physical_address)) {
+        goto done;
+    }
+
+    x64_pmm_get_stats(&pmm_after);
+    x64_page_table_get_stats(&page_tables_after);
+    passed = pmm_before.free_pages == pmm_after.free_pages &&
+             pmm_before.allocated_pages == pmm_after.allocated_pages &&
+             page_tables_before.table_pages == page_tables_after.table_pages;
+
+done:
+    if (mapping_active && x64_page_table_unmap_user_page(
+                              X64_USER_MAP_TEST_ADDRESS,
+                              &unmapped_physical_address)) {
+        mapping_active = 0;
+        if (x64_pmm_is_user_page(unmapped_physical_address)) {
+            (void)x64_pmm_free_page(unmapped_physical_address);
+            if (unmapped_physical_address == physical_address) {
+                frame_freed = 1;
+            }
+        }
+    }
+    if (!frame_freed && x64_pmm_is_page_allocated(physical_address)) {
+        (void)x64_pmm_free_page(physical_address);
+    }
+    return passed;
 }

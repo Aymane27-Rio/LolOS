@@ -12,10 +12,11 @@ REGULAR_COMMANDS = [
     ("help", b"Commands:"),
     ("info", b"Memory-map entries retained:"),
     ("paging", b"Runtime page-table root:"),
+    ("user-page-test", b"User-page ownership/mapping self-test passed; mapping and page tables reclaimed."),
     ("user-test", b"Ring-3 syscall test passed."),
     ("memmap usable", b"The allocator uses ranges below 1 GiB;"),
     ("pmm", b"Physical page allocator: initialized"),
-    ("pmm selftest", b"PMM self-test passed; pages returned and reallocation zeroed."),
+    ("pmm selftest", b"PMM self-test passed; pages scrubbed on release and reuse."),
     ("echo ci-console-ok", b"ci-console-ok"),
     ("halt", b"CPU halted. Reset the VM to continue."),
 ]
@@ -24,7 +25,7 @@ MODULE_COMMANDS = [
     ("info", b"Boot modules reserved: 1"),
     ("modules", b"module[0] base="),
     ("memmap usable", b"The allocator uses ranges below 1 GiB;"),
-    ("pmm selftest", b"PMM self-test passed; pages returned and reallocation zeroed."),
+    ("pmm selftest", b"PMM self-test passed; pages scrubbed on release and reuse."),
     ("halt", b"CPU halted. Reset the VM to continue."),
 ]
 

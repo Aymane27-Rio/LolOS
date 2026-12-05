@@ -220,7 +220,7 @@ static void show_page_allocator(void)
     serial_write_u32(stats.free_pages);
     serial_write("\nAllocated pages: ");
     serial_write_u32(stats.allocated_pages);
-    serial_write("\nNew allocations are zeroed; allocator is single-CPU only.\n");
+    serial_write("\nPages are zeroed on allocation and release; allocator is single-CPU only.\n");
 }
 
 static void show_page_tables(void)
@@ -259,6 +259,7 @@ static void execute_command(char *line)
                      "  modules       List reserved Multiboot modules\n"
                      "  pmm [selftest] Show or test the physical page allocator\n"
                      "  paging        Show active page-table layout statistics\n"
+                     "  user-page-test Test user-frame ownership and mapping lifecycle\n"
                      "  user-test     Run the fixed ring-3 syscall probe\n"
                      "  exception-test ud|pf|lowmem|guard|ro|nx|module Test protection\n"
                      "  echo TEXT     Print TEXT\n"
@@ -316,7 +317,7 @@ static void execute_command(char *line)
             show_page_allocator();
         } else if (string_equals(arguments, "selftest")) {
             if (x64_pmm_self_test()) {
-                serial_write("PMM self-test passed; pages returned and reallocation zeroed.\n");
+                serial_write("PMM self-test passed; pages scrubbed on release and reuse.\n");
             } else {
                 serial_write("PMM self-test failed.\n");
             }
@@ -332,6 +333,19 @@ static void execute_command(char *line)
             return;
         }
         show_page_tables();
+        return;
+    }
+    if (match_command(line, "user-page-test", &arguments)) {
+        if (*arguments != '\0') {
+            serial_write("Usage: user-page-test\n");
+            return;
+        }
+        serial_write("Testing user-frame ownership and mapping lifecycle.\n");
+        if (x64_page_table_user_mapping_self_test()) {
+            serial_write("User-page ownership/mapping self-test passed; mapping and page tables reclaimed.\n");
+        } else {
+            serial_write("User-page ownership/mapping self-test failed.\n");
+        }
         return;
     }
     if (match_command(line, "user-test", &arguments)) {
