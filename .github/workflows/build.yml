@@ -56,6 +56,8 @@ jobs:
         python3 tests/qemu_serial_smoke.py build/x86_64/lolos-x86_64.iso exception-ro --timeout 60
         python3 tests/qemu_serial_smoke.py build/x86_64/lolos-x86_64.iso exception-nx --timeout 60
         python3 tests/qemu_serial_smoke.py build/x86_64/lolos-x86_64.iso exception-user --timeout 60
+        python3 tests/qemu_serial_smoke.py build/x86_64/lolos-x86_64.iso exception-user-ro --timeout 60
+        python3 tests/qemu_serial_smoke.py build/x86_64/lolos-x86_64.iso exception-user-nx --timeout 60
 
     - name: Boot-check Multiboot module reservations
       run: |

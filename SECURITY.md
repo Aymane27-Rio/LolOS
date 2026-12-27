@@ -85,7 +85,9 @@ machine check. QEMU smoke tests check unmapped low memory and guard pages, write
 protection on kernel text, and NX protection on writable data. The handlers
 halt rather than recover. A QEMU test also attempts a ring-3 read of mapped
 supervisor kernel text and checks the fault's user-mode error code, CS, and
-address. A single built-in ring-3 probe has explicit
+address. Two more QEMU tests check a ring-3 write to read-only probe text and
+an instruction fetch from its NX stack, including the fault addresses and
+error codes. A single built-in ring-3 probe has explicit
 read-only executable text, read-only NX data, and an allocated writable NX
 stack page with an absent guard page. The linked source pages stay
 supervisor-only and NX; user text and data are copied into claimed frames.

@@ -45,6 +45,8 @@ extern unsigned char __x64_user_test_rodata_start[];
 extern unsigned char __x64_user_test_rodata_end[];
 extern void x64_syscall_entry(void);
 extern void x64_user_supervisor_fault_entry(void);
+extern void x64_user_text_write_fault_entry(void);
+extern void x64_user_stack_exec_fault_entry(void);
 extern void x64_enter_user(uint64_t user_rip, uint64_t user_rsp);
 
 static struct x64_syscall_cpu_local syscall_cpu_local
@@ -284,9 +286,10 @@ int x64_user_test_run(void)
            !x64_page_table_validate_user_range(X64_USER_STACK_PAGE, 1u, 0);
 }
 
-int x64_user_supervisor_fault_run(void)
+static int run_user_fault(void (*entry_point)(void), uint64_t fault_address,
+                          const char *description)
 {
-    uint64_t entry = (uint64_t)(uintptr_t)x64_user_supervisor_fault_entry;
+    uint64_t entry = (uint64_t)(uintptr_t)entry_point;
     uint64_t text_start = (uint64_t)(uintptr_t)__x64_user_test_text_start;
     uint64_t text_end = (uint64_t)(uintptr_t)__x64_user_test_text_end;
 
@@ -294,8 +297,10 @@ int x64_user_supervisor_fault_run(void)
         return 0;
     }
     serial_write("Expected fault address=");
-    serial_write_hex64((uint64_t)(uintptr_t)__kernel_text_start);
-    serial_write("\nEntering ring 3 to read supervisor-only kernel text.\n");
+    serial_write_hex64(fault_address);
+    serial_write("\n");
+    serial_write(description);
+    serial_write("\n");
     if (!x64_page_table_activate_probe_root()) {
         return 0;
     }
@@ -303,4 +308,25 @@ int x64_user_supervisor_fault_run(void)
                    X64_USER_STACK_TOP);
     x64_page_table_activate_kernel_root();
     return 0;
+}
+
+int x64_user_supervisor_fault_run(void)
+{
+    return run_user_fault(x64_user_supervisor_fault_entry,
+                          (uint64_t)(uintptr_t)__kernel_text_start,
+                          "Entering ring 3 to read supervisor-only kernel text.");
+}
+
+int x64_user_text_write_fault_run(void)
+{
+    return run_user_fault(x64_user_text_write_fault_entry,
+                          X64_USER_TEST_TEXT_PAGE,
+                          "Entering ring 3 to write read-only user text.");
+}
+
+int x64_user_stack_exec_fault_run(void)
+{
+    return run_user_fault(x64_user_stack_exec_fault_entry,
+                          X64_USER_STACK_TOP - 8u,
+                          "Entering ring 3 to execute from the NX user stack.");
 }
