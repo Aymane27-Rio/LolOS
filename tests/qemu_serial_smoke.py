@@ -53,6 +53,9 @@ EXCEPTION_COMMANDS = {
     "exception-module": [
         ("exception-test module", b"CPU halted after exception."),
     ],
+    "exception-user": [
+        ("exception-test user", b"CPU halted after exception."),
+    ],
 }
 
 PAGE_FAULT_EXPECTATIONS = {
@@ -62,6 +65,7 @@ PAGE_FAULT_EXPECTATIONS = {
     "exception-ro": (b"0x0000000000000003", None),
     "exception-nx": (b"0x0000000000000011", None),
     "exception-module": (b"0x0000000000000000", None),
+    "exception-user": (b"0x0000000000000005", None),
 }
 
 
@@ -239,6 +243,11 @@ def run_smoke(iso_path, mode, timeout):
                 b"vector=14 error=" + expected_error,
                 b"CPU halted after exception.",
             ]
+            if mode == "exception-user":
+                required += [
+                    b"Entering ring 3 to read supervisor-only kernel text.",
+                    b"CS=0x0000000000000023",
+                ]
         for marker in required:
             if marker not in output:
                 raise RuntimeError("expected serial output missing: {!r}".format(marker))
@@ -256,6 +265,11 @@ def run_smoke(iso_path, mode, timeout):
             if (not actual_match or
                     actual_match.group(1).lower() != expected_address.lower()):
                 raise RuntimeError("page-fault CR2 did not match the expected address")
+            if mode == "exception-user":
+                rip_match = re.search(rb"RIP=(0x[0-9a-fA-F]{16})", output)
+                if (not rip_match or
+                        not 0x40000000 <= int(rip_match.group(1), 16) < 0x40001000):
+                    raise RuntimeError("ring-3 fault RIP is outside probe text")
 
         if mode == "module":
             verify_module_pages_are_reserved(output)
@@ -301,7 +315,7 @@ def main():
         choices=(
             "regular", "module", "exception-ud", "exception-pf",
             "exception-lowmem", "exception-guard", "exception-ro", "exception-nx",
-            "exception-module",
+            "exception-module", "exception-user",
         ),
     )
     parser.add_argument("--timeout", type=float, default=20.0)
