@@ -83,7 +83,9 @@ for processor exception vectors 0 through 31, logs the exception frame and
 page-fault address, and uses TSS-backed IST stacks for double fault, NMI, and
 machine check. QEMU smoke tests check unmapped low memory and guard pages, write
 protection on kernel text, and NX protection on writable data. The handlers
-halt rather than recover. A single built-in ring-3 probe has explicit
+halt rather than recover. A QEMU test also attempts a ring-3 read of mapped
+supervisor kernel text and checks the fault's user-mode error code, CS, and
+address. A single built-in ring-3 probe has explicit
 read-only executable text, read-only NX data, and an allocated writable NX
 stack page with an absent guard page. The linked source pages stay
 supervisor-only and NX; user text and data are copied into claimed frames.

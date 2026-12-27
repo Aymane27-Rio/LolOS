@@ -38,11 +38,13 @@ _Static_assert(sizeof(struct x64_syscall_frame) == 128u,
                "syscall assembly frame size mismatch");
 
 extern unsigned char __x64_syscall_stack_top[];
+extern unsigned char __kernel_text_start[];
 extern unsigned char __x64_user_test_text_start[];
 extern unsigned char __x64_user_test_text_end[];
 extern unsigned char __x64_user_test_rodata_start[];
 extern unsigned char __x64_user_test_rodata_end[];
 extern void x64_syscall_entry(void);
+extern void x64_user_supervisor_fault_entry(void);
 extern void x64_enter_user(uint64_t user_rip, uint64_t user_rsp);
 
 static struct x64_syscall_cpu_local syscall_cpu_local
@@ -280,4 +282,25 @@ int x64_user_test_run(void)
            !x64_page_table_validate_user_range(X64_USER_TEST_TEXT_PAGE, 1u, 0) &&
            !x64_page_table_validate_user_range(X64_USER_TEST_DATA_PAGE, 1u, 0) &&
            !x64_page_table_validate_user_range(X64_USER_STACK_PAGE, 1u, 0);
+}
+
+int x64_user_supervisor_fault_run(void)
+{
+    uint64_t entry = (uint64_t)(uintptr_t)x64_user_supervisor_fault_entry;
+    uint64_t text_start = (uint64_t)(uintptr_t)__x64_user_test_text_start;
+    uint64_t text_end = (uint64_t)(uintptr_t)__x64_user_test_text_end;
+
+    if (entry < text_start || entry >= text_end) {
+        return 0;
+    }
+    serial_write("Expected fault address=");
+    serial_write_hex64((uint64_t)(uintptr_t)__kernel_text_start);
+    serial_write("\nEntering ring 3 to read supervisor-only kernel text.\n");
+    if (!x64_page_table_activate_probe_root()) {
+        return 0;
+    }
+    x64_enter_user(X64_USER_TEST_TEXT_PAGE + entry - text_start,
+                   X64_USER_STACK_TOP);
+    x64_page_table_activate_kernel_root();
+    return 0;
 }

@@ -3,5 +3,6 @@
 
 int x64_syscall_init(void);
 int x64_user_test_run(void);
+int x64_user_supervisor_fault_run(void);
 
 #endif

@@ -56,6 +56,10 @@ paging-structure parents covering the probe have the user bit set.
 The probe runs under its own page-table root. That root shares the supervisor
 mapping below 1 GiB; the console's kernel root has no probe user leaves.
 The kernel switches back to its root after the probe exits.
+The `exception-test user` console command starts a separate fatal probe that
+reads mapped supervisor-only kernel text from ring 3. The expected page fault
+has error code `0x5` (present, user read) and reports the kernel text address
+in CR2; the handler halts instead of returning to the console.
 
 The syscall return path accepts only a RIP inside the copied test text
 and an RSP within the fixed stack page. The test exercises stack access, an

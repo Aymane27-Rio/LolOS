@@ -2,6 +2,8 @@ BITS 64
 
 %include "arch/x86_64/syscall_abi.inc"
 
+extern __kernel_text_start
+
 section .user_test_text
 global x64_user_test_entry
 x64_user_test_entry:
@@ -81,6 +83,13 @@ x64_user_test_entry:
     mov eax, 0
     mov edi, 255
     syscall
+    ud2
+
+global x64_user_supervisor_fault_entry
+x64_user_supervisor_fault_entry:
+    ; This address is mapped, but only for the supervisor. Ring 3 must #PF.
+    mov rax, __kernel_text_start
+    mov al, [rax]
     ud2
 
 section .user_test_rodata
