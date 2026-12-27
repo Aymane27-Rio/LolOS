@@ -3,6 +3,8 @@
 This document describes the frame-ownership and mapping primitives used by the
 fixed ring-3 probe. They operate on one shared page-table root. They do not
 create process address spaces or provide a security boundary between tasks.
+The probe's linked text and data are copied into claimed user frames before
+mapping. Their kernel-image source pages remain supervisor-only and NX.
 
 ## Frame ownership
 

@@ -40,8 +40,9 @@ _Static_assert(sizeof(struct x64_syscall_frame) == 128u,
 extern unsigned char __x64_syscall_stack_top[];
 extern unsigned char __x64_user_test_text_start[];
 extern unsigned char __x64_user_test_text_end[];
+extern unsigned char __x64_user_test_rodata_start[];
+extern unsigned char __x64_user_test_rodata_end[];
 extern void x64_syscall_entry(void);
-extern void x64_user_test_entry(void);
 extern void x64_enter_user(uint64_t user_rip, uint64_t user_rsp);
 
 static struct x64_syscall_cpu_local syscall_cpu_local
@@ -64,23 +65,80 @@ static uint64_t read_msr(uint32_t msr)
     return ((uint64_t)high << 32) | low;
 }
 
+static int map_probe_page(uint64_t virtual_address,
+                          const unsigned char *image_start,
+                          const unsigned char *image_end, int executable)
+{
+    uint64_t physical;
+    uint64_t size;
+    uint64_t index;
+    uint8_t *page;
+
+    if ((uintptr_t)image_end <= (uintptr_t)image_start) {
+        return 0;
+    }
+    size = (uint64_t)((uintptr_t)image_end - (uintptr_t)image_start);
+    if (size > X64_PMM_PAGE_SIZE) {
+        return 0;
+    }
+    physical = x64_pmm_allocate_page();
+    if (physical == 0u) {
+        return 0;
+    }
+    if (!x64_pmm_claim_user_page(physical)) {
+        (void)x64_pmm_free_page(physical);
+        return 0;
+    }
+    page = (uint8_t *)(uintptr_t)physical;
+    for (index = 0u; index < size; index++) {
+        page[index] = image_start[index];
+    }
+    if (!x64_page_table_map_user_page(virtual_address, physical,
+                                      0, executable)) {
+        (void)x64_pmm_free_page(physical);
+        return 0;
+    }
+    return 1;
+}
+
+static void release_probe_page(uint64_t virtual_address)
+{
+    uint64_t physical;
+
+    if (x64_page_table_unmap_user_page(virtual_address, &physical)) {
+        (void)x64_pmm_free_page(physical);
+    }
+}
+
 int x64_syscall_init(void)
 {
-    uint64_t stack_physical = x64_pmm_allocate_page();
+    uint64_t stack_physical;
     uint64_t star;
     uint64_t efer;
 
-    if (stack_physical == 0u) {
+    if (!map_probe_page(X64_USER_TEST_TEXT_PAGE,
+                        __x64_user_test_text_start,
+                        __x64_user_test_text_end, 1)) {
         return 0;
+    }
+    if (!map_probe_page(X64_USER_TEST_DATA_PAGE,
+                        __x64_user_test_rodata_start,
+                        __x64_user_test_rodata_end, 0)) {
+        release_probe_page(X64_USER_TEST_TEXT_PAGE);
+        return 0;
+    }
+    stack_physical = x64_pmm_allocate_page();
+    if (stack_physical == 0u) {
+        goto release_images;
     }
     if (!x64_pmm_claim_user_page(stack_physical)) {
         (void)x64_pmm_free_page(stack_physical);
-        return 0;
+        goto release_images;
     }
     if (!x64_page_table_map_user_page(X64_USER_STACK_PAGE,
                                       stack_physical, 1, 0)) {
         (void)x64_pmm_free_page(stack_physical);
-        return 0;
+        goto release_images;
     }
 
     syscall_cpu_local.kernel_rsp =
@@ -104,6 +162,11 @@ int x64_syscall_init(void)
     efer = read_msr(X64_MSR_EFER);
     write_msr(X64_MSR_EFER, efer | X64_EFER_SCE);
     return 1;
+
+release_images:
+    release_probe_page(X64_USER_TEST_DATA_PAGE);
+    release_probe_page(X64_USER_TEST_TEXT_PAGE);
+    return 0;
 }
 
 static void halt_invalid_user_return(void) __attribute__((noreturn));
@@ -118,8 +181,10 @@ static void halt_invalid_user_return(void)
 
 static void validate_syscall_return(const struct x64_syscall_frame *frame)
 {
-    uint64_t code_start = (uint64_t)(uintptr_t)__x64_user_test_text_start;
-    uint64_t code_end = (uint64_t)(uintptr_t)__x64_user_test_text_end;
+    uint64_t code_start = X64_USER_TEST_TEXT_PAGE;
+    uint64_t code_end = code_start + (uint64_t)(
+        (uintptr_t)__x64_user_test_text_end -
+        (uintptr_t)__x64_user_test_text_start);
 
     if (frame->user_rip < code_start || frame->user_rip >= code_end ||
         frame->user_rsp <= X64_USER_STACK_GUARD ||
@@ -183,10 +248,16 @@ int x64_user_test_run(void)
 {
     syscall_cpu_local.user_exit_status = UINT64_MAX;
     syscall_cpu_local.user_write_seen = 0u;
-    x64_enter_user((uint64_t)(uintptr_t)x64_user_test_entry,
+    x64_enter_user(X64_USER_TEST_TEXT_PAGE,
                    X64_USER_STACK_TOP);
     return syscall_cpu_local.user_exit_status == 42u &&
            syscall_cpu_local.user_write_seen != 0u &&
+           !x64_page_table_validate_user_range(
+               (uint64_t)(uintptr_t)__x64_user_test_text_start, 1u, 0) &&
+           !x64_page_table_validate_user_range(
+               (uint64_t)(uintptr_t)__x64_user_test_rodata_start, 1u, 0) &&
+           x64_page_table_validate_user_range(X64_USER_TEST_TEXT_PAGE, 1u, 0) &&
+           x64_page_table_validate_user_range(X64_USER_TEST_DATA_PAGE, 1u, 0) &&
            x64_page_table_validate_user_range(X64_USER_STACK_PAGE, 1u, 1) &&
            !x64_page_table_validate_user_range(X64_USER_STACK_GUARD, 1u, 1);
 }

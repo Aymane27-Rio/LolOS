@@ -1,5 +1,7 @@
 BITS 64
 
+%include "arch/x86_64/syscall_abi.inc"
+
 section .user_test_text
 global x64_user_test_entry
 x64_user_test_entry:
@@ -55,7 +57,7 @@ x64_user_test_entry:
     ; Write a bounded string from the read-only user data page.
     mov eax, 1
     mov edi, 1
-    mov esi, __x64_user_test_message
+    mov esi, X64_USER_TEST_DATA_PAGE
     mov edx, __x64_user_test_message_end - __x64_user_test_message
     syscall
     cmp rax, __x64_user_test_message_end - __x64_user_test_message

@@ -49,7 +49,9 @@ NX. Low memory, reserved ranges, boot modules, boot-info memory, and guard
 pages are unmapped. The bootstrap stack, syscall stack, and three exception IST
 stacks each have a one-page guard. `exception-test lowmem|guard|ro|nx`
 deliberately triggers page faults to exercise those protections. The fixed
-ring-3 probe has explicit text/data mappings and a separate user stack.
+ring-3 probe copies its linked text/data into PMM-owned user pages at separate
+virtual addresses, while the kernel-image source pages remain supervisor-only
+and NX. It also has a separate user stack.
 `user-page-test` checks that a claimed user frame can be mapped once, validated,
 unmapped, and returned with empty page-table levels reclaimed. This primitive
 uses the shared kernel page-table root; it does not provide per-process memory
