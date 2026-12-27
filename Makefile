@@ -85,7 +85,7 @@ $(X64_DIR)/syscall.o: arch/x86_64/syscall.c arch/x86_64/syscall.h arch/x86_64/sy
 $(X64_DIR)/syscall_entry.o: arch/x86_64/syscall_entry.asm arch/x86_64/syscall_abi.inc | $(X64_DIR)
 	$(AS) -f elf64 $< -o $@
 
-$(X64_DIR)/user_test.o: arch/x86_64/user_test.asm | $(X64_DIR)
+$(X64_DIR)/user_test.o: arch/x86_64/user_test.asm arch/x86_64/syscall_abi.inc | $(X64_DIR)
 	$(AS) -f elf64 $< -o $@
 
 $(X64_DIR)/memory_map_test: tests/x86_64_memory_map_test.c arch/x86_64/memory_map.c arch/x86_64/memory_map.h arch/x86_64/serial.h | $(X64_DIR)

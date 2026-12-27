@@ -19,10 +19,6 @@ extern unsigned char __kernel_end[];
 extern unsigned char __kernel_text_start[];
 extern unsigned char __kernel_text_end[];
 extern unsigned char __kernel_writable_start[];
-extern unsigned char __x64_user_test_text_start[];
-extern unsigned char __x64_user_test_text_end[];
-extern unsigned char __x64_user_test_rodata_start[];
-extern unsigned char __x64_user_test_rodata_end[];
 extern unsigned char x64_boot_stack_guard[];
 extern unsigned char __x64_double_fault_guard_page[];
 extern unsigned char __x64_nmi_guard_page[];
@@ -133,21 +129,6 @@ static uint64_t kernel_page_flags(uint64_t page)
     uint64_t text_start = (uint64_t)(uintptr_t)__kernel_text_start;
     uint64_t text_end = (uint64_t)(uintptr_t)__kernel_text_end;
     uint64_t writable_start = (uint64_t)(uintptr_t)__kernel_writable_start;
-    uint64_t user_text_start =
-        (uint64_t)(uintptr_t)__x64_user_test_text_start;
-    uint64_t user_text_end =
-        (uint64_t)(uintptr_t)__x64_user_test_text_end;
-    uint64_t user_rodata_start =
-        (uint64_t)(uintptr_t)__x64_user_test_rodata_start;
-    uint64_t user_rodata_end =
-        (uint64_t)(uintptr_t)__x64_user_test_rodata_end;
-
-    if (page >= user_text_start && page < user_text_end) {
-        return X64_PAGE_USER; /* User-readable, read-only executable text. */
-    }
-    if (page >= user_rodata_start && page < user_rodata_end) {
-        return X64_PAGE_USER | X64_PAGE_NO_EXECUTE;
-    }
     if (page >= text_start && page < text_end) {
         return 0u; /* Read-only executable text. */
     }

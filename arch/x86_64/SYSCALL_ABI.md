@@ -43,15 +43,16 @@ write to descriptor 1 returns zero without reading the supplied pointer.
 
 ## Current user mapping
 
-The built-in probe has separate read-only executable text and read-only NX data
-pages. Its one writable NX stack page is allocated from the physical page
-allocator at virtual address `0x40002000`; the preceding page at `0x40001000`
-is absent as a guard. The probe performs a stack push/pop and the harness
-checks that the stack is user-writable while the guard remains unmapped. Other
-kernel leaves remain supervisor-only even though the paging-structure parents
-covering the probe have the user bit set.
+The built-in probe copies its linked text and data images into separate
+PMM-owned pages at `0x40000000` (read-only executable) and `0x40003000`
+(read-only NX). Their original kernel-image pages remain supervisor-only and
+NX. Its one writable NX stack page is allocated at `0x40002000`; the preceding
+page at `0x40001000` is absent as a guard. The probe performs a stack push/pop
+and the harness checks the user mappings and the inaccessible kernel-image
+sources. Other kernel leaves remain supervisor-only even though the
+paging-structure parents covering the probe have the user bit set.
 
-The syscall return path accepts only a RIP inside the fixed test-text section
+The syscall return path accepts only a RIP inside the copied test text
 and an RSP within the fixed stack page. The test exercises stack access, an
 unknown syscall, unsupported descriptor, oversized and zero-length writes, an
 unmapped pointer, a valid bounded write, and `exit`. No arbitrary ELF or

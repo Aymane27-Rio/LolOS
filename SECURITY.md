@@ -84,7 +84,9 @@ machine check. QEMU smoke tests check unmapped low memory and guard pages, write
 protection on kernel text, and NX protection on writable data. The handlers
 halt rather than recover. A single built-in ring-3 probe has explicit
 read-only executable text, read-only NX data, and an allocated writable NX
-stack page with an absent guard page. It uses two documented syscalls. Its
+stack page with an absent guard page. The linked source pages stay
+supervisor-only and NX; user text and data are copied into claimed frames.
+It uses two documented syscalls. Its
 `write` implementation checks every user page and copies through a bounded
 kernel buffer; it does not provide general processes, scheduling, or a
 reusable user allocator. User mappings still share the kernel's single page-
