@@ -56,6 +56,12 @@ EXCEPTION_COMMANDS = {
     "exception-user": [
         ("exception-test user", b"CPU halted after exception."),
     ],
+    "exception-user-ro": [
+        ("exception-test user-ro", b"CPU halted after exception."),
+    ],
+    "exception-user-nx": [
+        ("exception-test user-nx", b"CPU halted after exception."),
+    ],
 }
 
 PAGE_FAULT_EXPECTATIONS = {
@@ -66,6 +72,8 @@ PAGE_FAULT_EXPECTATIONS = {
     "exception-nx": (b"0x0000000000000011", None),
     "exception-module": (b"0x0000000000000000", None),
     "exception-user": (b"0x0000000000000005", None),
+    "exception-user-ro": (b"0x0000000000000007", None),
+    "exception-user-nx": (b"0x0000000000000015", None),
 }
 
 
@@ -243,11 +251,13 @@ def run_smoke(iso_path, mode, timeout):
                 b"vector=14 error=" + expected_error,
                 b"CPU halted after exception.",
             ]
-            if mode == "exception-user":
-                required += [
-                    b"Entering ring 3 to read supervisor-only kernel text.",
-                    b"CS=0x0000000000000023",
-                ]
+            user_fault_messages = {
+                "exception-user": b"Entering ring 3 to read supervisor-only kernel text.",
+                "exception-user-ro": b"Entering ring 3 to write read-only user text.",
+                "exception-user-nx": b"Entering ring 3 to execute from the NX user stack.",
+            }
+            if mode in user_fault_messages:
+                required += [user_fault_messages[mode], b"CS=0x0000000000000023"]
         for marker in required:
             if marker not in output:
                 raise RuntimeError("expected serial output missing: {!r}".format(marker))
@@ -265,11 +275,14 @@ def run_smoke(iso_path, mode, timeout):
             if (not actual_match or
                     actual_match.group(1).lower() != expected_address.lower()):
                 raise RuntimeError("page-fault CR2 did not match the expected address")
-            if mode == "exception-user":
+            if mode in ("exception-user", "exception-user-ro", "exception-user-nx"):
                 rip_match = re.search(rb"RIP=(0x[0-9a-fA-F]{16})", output)
+                rip_start, rip_end = ((0x40002000, 0x40003000)
+                                      if mode == "exception-user-nx"
+                                      else (0x40000000, 0x40001000))
                 if (not rip_match or
-                        not 0x40000000 <= int(rip_match.group(1), 16) < 0x40001000):
-                    raise RuntimeError("ring-3 fault RIP is outside probe text")
+                        not rip_start <= int(rip_match.group(1), 16) < rip_end):
+                    raise RuntimeError("ring-3 fault RIP is outside expected page")
 
         if mode == "module":
             verify_module_pages_are_reserved(output)
@@ -315,7 +328,8 @@ def main():
         choices=(
             "regular", "module", "exception-ud", "exception-pf",
             "exception-lowmem", "exception-guard", "exception-ro", "exception-nx",
-            "exception-module", "exception-user",
+            "exception-module", "exception-user", "exception-user-ro",
+            "exception-user-nx",
         ),
     )
     parser.add_argument("--timeout", type=float, default=20.0)

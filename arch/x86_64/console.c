@@ -263,7 +263,7 @@ static void execute_command(char *line)
                      "  paging        Show active page-table layout statistics\n"
                      "  user-page-test Test user-frame ownership and mapping lifecycle\n"
                      "  user-test     Run the fixed ring-3 syscall probe\n"
-                     "  exception-test ud|pf|lowmem|guard|ro|nx|module|user Test protection\n"
+                     "  exception-test ud|pf|lowmem|guard|ro|nx|module|user|user-ro|user-nx Test protection\n"
                      "  echo TEXT     Print TEXT\n"
                      "  clear         Clear the serial terminal\n"
                      "  halt          Halt the CPU\n");
@@ -370,6 +370,18 @@ static void execute_command(char *line)
             }
             return;
         }
+        if (string_equals(arguments, "user-ro")) {
+            if (!x64_user_text_write_fault_run()) {
+                serial_write("Ring-3 read-only text test failed to fault.\n");
+            }
+            return;
+        }
+        if (string_equals(arguments, "user-nx")) {
+            if (!x64_user_stack_exec_fault_run()) {
+                serial_write("Ring-3 NX stack test failed to fault.\n");
+            }
+            return;
+        }
         if (string_equals(arguments, "ud")) {
             serial_write("Triggering controlled invalid-opcode exception.\n");
             __asm__ volatile ("ud2");
@@ -442,7 +454,7 @@ static void execute_command(char *line)
             serial_write("Module reservation test unexpectedly returned.\n");
             return;
         }
-        serial_write("Usage: exception-test ud|pf|lowmem|guard|ro|nx|module|user\n");
+        serial_write("Usage: exception-test ud|pf|lowmem|guard|ro|nx|module|user|user-ro|user-nx\n");
         return;
     }
     if (match_command(line, "echo", &arguments)) {

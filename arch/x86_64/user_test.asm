@@ -92,6 +92,20 @@ x64_user_supervisor_fault_entry:
     mov al, [rax]
     ud2
 
+global x64_user_text_write_fault_entry
+x64_user_text_write_fault_entry:
+    ; User text is present and executable, but must be read-only.
+    mov rax, X64_USER_TEST_TEXT_PAGE
+    mov byte [rax], 0x90
+    ud2
+
+global x64_user_stack_exec_fault_entry
+x64_user_stack_exec_fault_entry:
+    ; The user stack is writable, but instruction fetch must fault on NX.
+    mov byte [rsp - 8], 0xC3
+    lea rax, [rsp - 8]
+    jmp rax
+
 section .user_test_rodata
 global __x64_user_test_message
 global __x64_user_test_message_end

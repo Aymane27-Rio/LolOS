@@ -60,6 +60,11 @@ The `exception-test user` console command starts a separate fatal probe that
 reads mapped supervisor-only kernel text from ring 3. The expected page fault
 has error code `0x5` (present, user read) and reports the kernel text address
 in CR2; the handler halts instead of returning to the console.
+`exception-test user-ro` attempts to write the read-only probe text and expects
+error code `0x7` (present, user write). `exception-test user-nx` writes a byte
+to the stack and attempts to execute it; the expected error is `0x15`
+(present, user instruction fetch). Both check CR2, ring-3 CS, and the faulting
+RIP in the QEMU serial smoke test.
 
 The syscall return path accepts only a RIP inside the copied test text
 and an RSP within the fixed stack page. The test exercises stack access, an

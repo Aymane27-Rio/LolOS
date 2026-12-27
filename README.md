@@ -51,8 +51,9 @@ stacks each have a one-page guard. `exception-test lowmem|guard|ro|nx`
 deliberately triggers page faults to exercise those protections.
 `exception-test user` enters ring 3 and attempts to read supervisor-only kernel
 text; the expected fatal fault checks the user privilege bit and fault address.
-The fixed
-ring-3 probe copies its linked text/data into PMM-owned user pages at separate
+`exception-test user-ro|user-nx` also checks that ring 3 cannot write probe
+text or execute from the probe stack. The fixed ring-3 probe copies its linked
+text/data into PMM-owned user pages at separate
 virtual addresses, while the kernel-image source pages remain supervisor-only
 and NX. It also has a separate user stack.
 `user-page-test` checks that a claimed user frame can be mapped once, validated,
