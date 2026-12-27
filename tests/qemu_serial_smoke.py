@@ -14,6 +14,7 @@ REGULAR_COMMANDS = [
     ("paging", b"Runtime page-table root:"),
     ("user-page-test", b"User-page ownership/mapping self-test passed; mapping and page tables reclaimed."),
     ("user-test", b"Ring-3 syscall test passed."),
+    ("user-test", b"Ring-3 syscall test passed."),
     ("memmap usable", b"The allocator uses ranges below 1 GiB;"),
     ("pmm", b"Physical page allocator: initialized"),
     ("pmm selftest", b"PMM self-test passed; pages scrubbed on release and reuse."),
@@ -133,6 +134,19 @@ def verify_allocator_counts(output):
             raise RuntimeError("self-tests changed the free-page count")
 
 
+def verify_probe_root(output):
+    kernel = re.findall(rb"^Runtime page-table root: (0x[0-9a-fA-F]+)\r?$",
+                        output, re.MULTILINE)
+    probe = re.findall(rb"^Probe page-table root: (0x[0-9a-fA-F]+)\r?$",
+                       output, re.MULTILINE)
+    if len(kernel) != 1 or len(probe) != 1:
+        raise RuntimeError("kernel or probe page-table root is missing")
+    kernel_root, probe_root = int(kernel[0], 16), int(probe[0], 16)
+    if kernel_root == 0 or probe_root == 0 or kernel_root == probe_root or \
+            (kernel_root | probe_root) & 4095:
+        raise RuntimeError("probe root is not distinct and page-aligned")
+
+
 def stop_qemu(process):
     if process.poll() is None:
         process.terminate()
@@ -202,7 +216,7 @@ def run_smoke(iso_path, mode, timeout):
             required = common_required + [
                 b"Boot modules reserved: 0",
                 b"Normalized usable page ranges:",
-                b"fixed user-test leaves follow W^X.",
+                b"probe user leaves follow W^X.",
                 b"Physical page allocator: initialized",
                 b"ci-console-ok",
             ]
@@ -247,6 +261,7 @@ def run_smoke(iso_path, mode, timeout):
             verify_module_pages_are_reserved(output)
         if mode == "regular":
             verify_allocator_counts(output)
+            verify_probe_root(output)
     except Exception as error:
         failure = error
     finally:

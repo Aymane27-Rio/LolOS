@@ -27,6 +27,7 @@ extern unsigned char __x64_syscall_stack_guard_page[];
 
 static struct x64_page_table_stats page_table_stats;
 static int page_table_initialized;
+static uint64_t active_root_physical;
 
 static uint64_t allocate_table_page(void)
 {
@@ -42,6 +43,16 @@ static uint64_t allocate_table_page(void)
     }
     page_table_stats.table_pages++;
     return physical;
+}
+
+static int free_table_page(uint64_t physical)
+{
+    if (page_table_stats.table_pages == 0u ||
+        !x64_pmm_free_page_table(physical)) {
+        return 0;
+    }
+    page_table_stats.table_pages--;
+    return 1;
 }
 
 static int get_or_create_child(uint64_t *parent, uint32_t index,
@@ -206,6 +217,7 @@ int x64_page_table_init(void)
         return 0;
     }
     page_table_stats.root_physical = 0u;
+    page_table_stats.probe_root_physical = 0u;
     page_table_stats.kernel_pages = 0u;
     page_table_stats.usable_pages = 0u;
     page_table_stats.table_pages = 0u;
@@ -223,7 +235,115 @@ int x64_page_table_init(void)
 
     /* CR0.WP and EFER.NXE are enabled by the long-mode bootstrap. */
     __asm__ volatile ("mov %0, %%cr3" : : "r"(root_physical) : "memory");
+    active_root_physical = root_physical;
     page_table_initialized = 1;
+    return 1;
+}
+
+int x64_page_table_create_probe_root(void)
+{
+    uint64_t *kernel_root;
+    uint64_t *kernel_pdpt;
+    uint64_t *probe_root;
+    uint64_t *probe_pdpt;
+    uint64_t root_physical;
+    uint64_t pdpt_physical;
+    uint32_t index;
+
+    if (!page_table_initialized || page_table_stats.probe_root_physical != 0u ||
+        active_root_physical != page_table_stats.root_physical) {
+        return 0;
+    }
+    kernel_root = (uint64_t *)(uintptr_t)page_table_stats.root_physical;
+    if ((kernel_root[0] & (X64_PAGE_PRESENT | X64_PAGE_USER | X64_PAGE_LARGE)) !=
+        X64_PAGE_PRESENT) {
+        return 0;
+    }
+    for (index = 1u; index < 512u; index++) {
+        if ((kernel_root[index] & X64_PAGE_PRESENT) != 0u) {
+            return 0;
+        }
+    }
+    kernel_pdpt = (uint64_t *)(uintptr_t)
+        (kernel_root[0] & X64_PAGE_ADDRESS_MASK);
+    if ((kernel_pdpt[0] & (X64_PAGE_PRESENT | X64_PAGE_USER | X64_PAGE_LARGE)) !=
+        X64_PAGE_PRESENT) {
+        return 0;
+    }
+    for (index = 1u; index < 512u; index++) {
+        if ((kernel_pdpt[index] & X64_PAGE_PRESENT) != 0u) {
+            return 0;
+        }
+    }
+
+    root_physical = allocate_table_page();
+    if (root_physical == 0u) {
+        return 0;
+    }
+    pdpt_physical = allocate_table_page();
+    if (pdpt_physical == 0u) {
+        (void)free_table_page(root_physical);
+        return 0;
+    }
+    probe_root = (uint64_t *)(uintptr_t)root_physical;
+    probe_pdpt = (uint64_t *)(uintptr_t)pdpt_physical;
+    probe_pdpt[0] = kernel_pdpt[0];
+    probe_root[0] = pdpt_physical | X64_PAGE_PRESENT |
+                    X64_PAGE_WRITABLE | X64_PAGE_USER;
+    page_table_stats.probe_root_physical = root_physical;
+    return 1;
+}
+
+int x64_page_table_activate_probe_root(void)
+{
+    uint64_t physical = page_table_stats.probe_root_physical;
+
+    if (!page_table_initialized || physical == 0u) {
+        return 0;
+    }
+    __asm__ volatile ("mov %0, %%cr3" : : "r"(physical) : "memory");
+    active_root_physical = physical;
+    return 1;
+}
+
+void x64_page_table_activate_kernel_root(void)
+{
+    uint64_t physical = page_table_stats.root_physical;
+
+    __asm__ volatile ("mov %0, %%cr3" : : "r"(physical) : "memory");
+    active_root_physical = physical;
+}
+
+int x64_page_table_destroy_probe_root(void)
+{
+    uint64_t physical = page_table_stats.probe_root_physical;
+    uint64_t *root;
+    uint64_t *pdpt;
+    uint64_t entry;
+    uint32_t index;
+
+    if (physical == 0u || active_root_physical != page_table_stats.root_physical) {
+        return 0;
+    }
+    root = (uint64_t *)(uintptr_t)physical;
+    entry = root[0];
+    if ((entry & (X64_PAGE_PRESENT | X64_PAGE_USER | X64_PAGE_LARGE)) !=
+        (X64_PAGE_PRESENT | X64_PAGE_USER) ||
+        !x64_pmm_is_page_allocated(entry & X64_PAGE_ADDRESS_MASK)) {
+        return 0;
+    }
+    pdpt = (uint64_t *)(uintptr_t)(entry & X64_PAGE_ADDRESS_MASK);
+    for (index = 1u; index < 512u; index++) {
+        if ((root[index] & X64_PAGE_PRESENT) != 0u ||
+            (pdpt[index] & X64_PAGE_PRESENT) != 0u) {
+            return 0;
+        }
+    }
+    if (!free_table_page((uint64_t)(uintptr_t)pdpt) ||
+        !free_table_page(physical)) {
+        return 0;
+    }
+    page_table_stats.probe_root_physical = 0u;
     return 1;
 }
 
@@ -341,7 +461,7 @@ int x64_page_table_map_user_page(uint64_t virtual_address,
         flags |= X64_PAGE_NO_EXECUTE;
     }
 
-    root = (uint64_t *)(uintptr_t)page_table_stats.root_physical;
+    root = (uint64_t *)(uintptr_t)active_root_physical;
     if (!map_page(root, virtual_address, physical_address, flags)) {
         (void)x64_pmm_mark_user_page_unmapped(physical_address);
         prune_empty_user_tables(root, virtual_address);
@@ -371,7 +491,7 @@ int x64_page_table_unmap_user_page(uint64_t virtual_address,
         (virtual_address & X64_PAGE_MASK) != 0u) {
         return 0;
     }
-    root = (uint64_t *)(uintptr_t)page_table_stats.root_physical;
+    root = (uint64_t *)(uintptr_t)active_root_physical;
     entry = root[pml4_index];
     if ((entry & required) != required ||
         (entry & X64_PAGE_LARGE) != 0u) {
@@ -466,7 +586,7 @@ int x64_page_table_validate_user_range(uint64_t address, uint64_t length,
     }
     end = address + length;
     last_page = (end - 1u) & ~X64_PAGE_MASK;
-    root = (uint64_t *)(uintptr_t)page_table_stats.root_physical;
+    root = (uint64_t *)(uintptr_t)active_root_physical;
 
     for (page = address & ~X64_PAGE_MASK;; page += X64_PMM_PAGE_SIZE) {
         if (!user_page_accessible(root, page, writable, 0)) {
@@ -483,7 +603,7 @@ int x64_page_table_copy_from_user(void *destination, uint64_t address,
                                   uint64_t length)
 {
     uint8_t *target = (uint8_t *)destination;
-    uint64_t *root = (uint64_t *)(uintptr_t)page_table_stats.root_physical;
+    uint64_t *root = (uint64_t *)(uintptr_t)active_root_physical;
     uint64_t copied = 0u;
 
     if ((length != 0u && destination == 0) ||

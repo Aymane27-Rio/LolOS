@@ -53,6 +53,9 @@ page at `0x40001000` is absent as a guard. The probe performs a stack push/pop
 and the harness checks the user mappings and the inaccessible kernel-image
 sources. Other kernel leaves remain supervisor-only even though the
 paging-structure parents covering the probe have the user bit set.
+The probe runs under its own page-table root. That root shares the supervisor
+mapping below 1 GiB; the console's kernel root has no probe user leaves.
+The kernel switches back to its root after the probe exits.
 
 The syscall return path accepts only a RIP inside the copied test text
 and an RSP within the fixed stack page. The test exercises stack access, an

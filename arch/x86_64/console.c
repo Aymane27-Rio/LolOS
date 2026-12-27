@@ -230,13 +230,15 @@ static void show_page_tables(void)
     x64_page_table_get_stats(&stats);
     serial_write("Runtime page-table root: ");
     serial_write_hex64(stats.root_physical);
+    serial_write("\nProbe page-table root: ");
+    serial_write_hex64(stats.probe_root_physical);
     serial_write("\nKernel pages mapped: ");
     serial_write_u32(stats.kernel_pages);
     serial_write("\nUsable pages mapped: ");
     serial_write_u32(stats.usable_pages);
     serial_write("\nPage-table pages allocated: ");
     serial_write_u32(stats.table_pages);
-    serial_write("\nOrdinary kernel/RAM leaves are supervisor-only; fixed user-test leaves follow W^X.\n");
+    serial_write("\nKernel/RAM leaves are supervisor-only; probe user leaves follow W^X.\n");
 }
 
 static void execute_command(char *line)
