@@ -48,7 +48,8 @@ cryptographic identity, and multi-user policy are outside the current scope.
 5. Establish page ownership before porting allocation and ELF loading. The PMM
    now separates generic, page-table, and user-frame ownership; user frames
    have one explicit mapping at a time and must be unmapped before release.
-   This is a shared-root primitive, not a process address space.
+   The fixed probe now has a separate root, but this is not a general process
+   address-space manager.
 6. Add malformed-input tests, emulator boot coverage, and targeted fuzzing for
    parsers and syscall boundaries before describing isolation as reliable.
 
@@ -90,7 +91,8 @@ It uses two documented syscalls. Its
 `write` implementation checks the entire range and PMM ownership of each user
 page, then copies via physical identity mappings into a bounded kernel buffer;
 it does not provide general processes, scheduling, or a
-reusable user allocator. User mappings still share the kernel's single page-
-table root. This checkpoint has no mapping for physical memory above 1 GiB,
+reusable user allocator. The fixed probe uses a separate page-table root that
+shares supervisor-only kernel/RAM mappings; its user leaves are absent from the
+console's kernel root. This checkpoint has no mapping for physical memory above 1 GiB,
 MMIO/device windows, general address spaces, external interrupt handling,
 filesystems, or a security boundary.

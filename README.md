@@ -53,10 +53,12 @@ ring-3 probe copies its linked text/data into PMM-owned user pages at separate
 virtual addresses, while the kernel-image source pages remain supervisor-only
 and NX. It also has a separate user stack.
 `user-page-test` checks that a claimed user frame can be mapped once, validated,
-unmapped, and returned with empty page-table levels reclaimed. This primitive
-uses the shared kernel page-table root; it does not provide per-process memory
-management. The kernel does not yet map RAM above 1 GiB or MMIO/device windows,
-and has no general address-space manager or user-program loader. The compiler
+unmapped, and returned with empty page-table levels reclaimed. The fixed probe
+has a separate page-table root with only supervisor kernel/RAM mappings shared;
+the console's kernel root has no probe user leaves. This does not provide
+per-process memory management. The kernel does not yet map RAM above 1 GiB or
+MMIO/device windows, and has no general address-space manager or user-program
+loader. The compiler
 disables builtins, PIE/PIC,
 stack-protector instrumentation without a kernel runtime, unwind metadata, and
 the x86_64 red zone. These settings make freestanding assumptions explicit;

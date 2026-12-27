@@ -5,6 +5,7 @@
 
 struct x64_page_table_stats {
     uint64_t root_physical;
+    uint64_t probe_root_physical;
     uint32_t kernel_pages;
     uint32_t usable_pages;
     uint32_t table_pages;
@@ -13,6 +14,12 @@ struct x64_page_table_stats {
 /* Build an identity map from the normalized memory map and activate it. */
 int x64_page_table_init(void);
 void x64_page_table_get_stats(struct x64_page_table_stats *stats);
+
+/* A probe root shares only supervisor kernel mappings below 1 GiB. */
+int x64_page_table_create_probe_root(void);
+int x64_page_table_activate_probe_root(void);
+void x64_page_table_activate_kernel_root(void);
+int x64_page_table_destroy_probe_root(void);
 
 /* Map a PMM-owned user page at one virtual address; enforce W^X. */
 int x64_page_table_map_user_page(uint64_t virtual_address,

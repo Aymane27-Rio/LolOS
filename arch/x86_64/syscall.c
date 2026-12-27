@@ -116,16 +116,23 @@ int x64_syscall_init(void)
     uint64_t star;
     uint64_t efer;
 
+    if (!x64_page_table_create_probe_root()) {
+        return 0;
+    }
+    if (!x64_page_table_activate_probe_root()) {
+        (void)x64_page_table_destroy_probe_root();
+        return 0;
+    }
     if (!map_probe_page(X64_USER_TEST_TEXT_PAGE,
                         __x64_user_test_text_start,
                         __x64_user_test_text_end, 1)) {
-        return 0;
+        goto release_root;
     }
     if (!map_probe_page(X64_USER_TEST_DATA_PAGE,
                         __x64_user_test_rodata_start,
                         __x64_user_test_rodata_end, 0)) {
         release_probe_page(X64_USER_TEST_TEXT_PAGE);
-        return 0;
+        goto release_root;
     }
     stack_physical = x64_pmm_allocate_page();
     if (stack_physical == 0u) {
@@ -161,11 +168,15 @@ int x64_syscall_init(void)
 
     efer = read_msr(X64_MSR_EFER);
     write_msr(X64_MSR_EFER, efer | X64_EFER_SCE);
+    x64_page_table_activate_kernel_root();
     return 1;
 
 release_images:
     release_probe_page(X64_USER_TEST_DATA_PAGE);
     release_probe_page(X64_USER_TEST_TEXT_PAGE);
+release_root:
+    x64_page_table_activate_kernel_root();
+    (void)x64_page_table_destroy_probe_root();
     return 0;
 }
 
@@ -242,12 +253,16 @@ uint64_t x64_syscall_dispatch(struct x64_syscall_frame *frame)
 int x64_user_test_run(void)
 {
     char cross_page[2];
+    int passed;
 
+    if (!x64_page_table_activate_probe_root()) {
+        return 0;
+    }
     syscall_cpu_local.user_exit_status = UINT64_MAX;
     syscall_cpu_local.user_write_seen = 0u;
     x64_enter_user(X64_USER_TEST_TEXT_PAGE,
                    X64_USER_STACK_TOP);
-    return syscall_cpu_local.user_exit_status == 42u &&
+    passed = syscall_cpu_local.user_exit_status == 42u &&
            syscall_cpu_local.user_write_seen != 0u &&
            x64_page_table_copy_from_user(cross_page,
                                          X64_USER_STACK_TOP - 1u, 2u) &&
@@ -260,4 +275,9 @@ int x64_user_test_run(void)
            x64_page_table_validate_user_range(X64_USER_TEST_DATA_PAGE, 1u, 0) &&
            x64_page_table_validate_user_range(X64_USER_STACK_PAGE, 1u, 1) &&
            !x64_page_table_validate_user_range(X64_USER_STACK_GUARD, 1u, 1);
+    x64_page_table_activate_kernel_root();
+    return passed &&
+           !x64_page_table_validate_user_range(X64_USER_TEST_TEXT_PAGE, 1u, 0) &&
+           !x64_page_table_validate_user_range(X64_USER_TEST_DATA_PAGE, 1u, 0) &&
+           !x64_page_table_validate_user_range(X64_USER_STACK_PAGE, 1u, 0);
 }

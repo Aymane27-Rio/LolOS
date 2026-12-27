@@ -1,8 +1,11 @@
 # x86_64 user-frame lifecycle (prototype)
 
 This document describes the frame-ownership and mapping primitives used by the
-fixed ring-3 probe. They operate on one shared page-table root. They do not
-create process address spaces or provide a security boundary between tasks.
+fixed ring-3 probe. The probe now has a separate page-table root. Its root
+shares the supervisor-only kernel and usable-RAM mapping below 1 GiB, while
+its user leaves are absent from the console's kernel root. This is one fixed
+probe, not a general process address-space manager or security boundary
+between tasks.
 The probe's linked text and data are copied into claimed user frames before
 mapping. Their kernel-image source pages remain supervisor-only and NX.
 
@@ -34,10 +37,11 @@ alias and prevents freeing the frame while it remains mapped.
    frame before returning it to the free pool.
 
 The mapper rolls back its ownership mark and reclaims empty intermediate tables
-if it cannot install a mapping. The API is single-CPU and has no locking or
-reference counts. It supports the fixed probe and lifecycle checks only; it
-does not manage multiple address spaces, shared pages, ELF segments, or general
-user heaps.
+if it cannot install a mapping. Mapping and validation operate on the active
+root. The console uses the kernel root; the probe root is active during probe
+setup, execution, and syscalls. CR3 is restored to the kernel root afterward.
+The API is single-CPU and has no locking or reference counts. It does not
+manage general processes, shared user pages, ELF segments, or user heaps.
 
 ## Validation
 
@@ -46,3 +50,5 @@ user-write permission, rejects a second mapping of the same frame, validates
 single-page and cross-page ranges, unmaps the frame, reclaims newly created
 table levels, and restores allocator counts. The `pmm selftest` command checks
 that page contents are cleared both on release and on reuse.
+The `user-test` command checks the probe twice, including that the kernel root
+cannot validate the probe's user pages after each return.
