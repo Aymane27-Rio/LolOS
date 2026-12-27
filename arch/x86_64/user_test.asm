@@ -45,6 +45,15 @@ x64_user_test_entry:
     cmp rax, -14
     jne .failed
 
+    ; A range crossing into an unmapped page must fail before copying.
+    mov eax, 1
+    mov edi, 1
+    mov esi, X64_USER_TEST_DATA_PAGE + 4095
+    mov edx, 2
+    syscall
+    cmp rax, -14
+    jne .failed
+
     ; A zero-length write must not inspect or dereference its pointer.
     mov eax, 1
     mov edi, 1

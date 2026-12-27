@@ -24,7 +24,9 @@ alias and prevents freeing the frame while it remains mapped.
 2. Map it with `x64_page_table_map_user_page()`. The mapper accepts only a
    claimed user frame, a page-aligned user address, and W^X permissions.
 3. Validate complete user ranges with `x64_page_table_validate_user_range()`
-   before the kernel accesses them.
+   before the kernel accesses them. `x64_page_table_copy_from_user()` checks
+   the complete range, requires mapped PMM-owned user frames, and copies via
+   their physical identity mappings into a kernel buffer.
 4. Unmap with `x64_page_table_unmap_user_page()`. It invalidates the translation,
    returns the still-owned frame, and releases empty intermediate page-table
    levels.

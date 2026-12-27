@@ -34,9 +34,11 @@ enable external interrupts.
 | 0 | `exit` | `RDI`: status | Returns to the kernel test harness; this is not a general process exit. |
 | 1 | `write` | `RDI`: descriptor, `RSI`: user buffer, `RDX`: length | Number of bytes written, or a negative error. Descriptor 1 writes to COM1. |
 
-`write` accepts at most 128 bytes per call. The kernel checks the address range
-for overflow and verifies every covered page is present and user-readable before
-copying it into a bounded kernel buffer. Errors are `-EBADF` (-9) for an
+`write` accepts at most 128 bytes per call. The kernel checks the full address
+range for overflow, verifies every covered page is user-readable and backed by
+a mapped PMM-owned user frame, then copies through its identity-mapped physical
+address into a bounded kernel buffer. It rejects a range crossing into an
+unmapped page before copying. Errors are `-EBADF` (-9) for an
 unsupported descriptor, `-E2BIG` (-7) for an oversized write, `-EFAULT` (-14)
 for an invalid user range, and `-ENOSYS` (-38) for an unknown call. A zero-byte
 write to descriptor 1 returns zero without reading the supplied pointer.
