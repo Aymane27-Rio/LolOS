@@ -209,13 +209,8 @@ static int64_t syscall_write(uint64_t descriptor, uint64_t user_buffer,
     if (length == 0u) {
         return 0;
     }
-    if (!x64_page_table_validate_user_range(user_buffer, length, 0)) {
+    if (!x64_page_table_copy_from_user(kernel_buffer, user_buffer, length)) {
         return -X64_SYSCALL_ERRNO_EFAULT;
-    }
-
-    for (index = 0u; index < length; index++) {
-        kernel_buffer[index] =
-            ((const volatile char *)(uintptr_t)user_buffer)[index];
     }
     for (index = 0u; index < length; index++) {
         serial_write_char(kernel_buffer[index]);
@@ -246,12 +241,17 @@ uint64_t x64_syscall_dispatch(struct x64_syscall_frame *frame)
 
 int x64_user_test_run(void)
 {
+    char cross_page[2];
+
     syscall_cpu_local.user_exit_status = UINT64_MAX;
     syscall_cpu_local.user_write_seen = 0u;
     x64_enter_user(X64_USER_TEST_TEXT_PAGE,
                    X64_USER_STACK_TOP);
     return syscall_cpu_local.user_exit_status == 42u &&
            syscall_cpu_local.user_write_seen != 0u &&
+           x64_page_table_copy_from_user(cross_page,
+                                         X64_USER_STACK_TOP - 1u, 2u) &&
+           cross_page[1] == (char)__x64_user_test_rodata_start[0] &&
            !x64_page_table_validate_user_range(
                (uint64_t)(uintptr_t)__x64_user_test_text_start, 1u, 0) &&
            !x64_page_table_validate_user_range(

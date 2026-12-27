@@ -410,7 +410,7 @@ int x64_page_table_unmap_user_page(uint64_t virtual_address,
 }
 
 static int user_page_accessible(uint64_t *root, uint64_t virtual_address,
-                                int writable)
+                                int writable, uint64_t *physical_out)
 {
     uint32_t pml4_index = (uint32_t)((virtual_address >> 39) & 0x1FFu);
     uint32_t pdpt_index = (uint32_t)((virtual_address >> 30) & 0x1FFu);
@@ -439,6 +439,12 @@ static int user_page_accessible(uint64_t *root, uint64_t virtual_address,
     if ((entry & required) != required) {
         return 0;
     }
+    if (!x64_pmm_is_user_page_mapped(entry & X64_PAGE_ADDRESS_MASK)) {
+        return 0;
+    }
+    if (physical_out != 0) {
+        *physical_out = entry & X64_PAGE_ADDRESS_MASK;
+    }
     return 1;
 }
 
@@ -463,12 +469,46 @@ int x64_page_table_validate_user_range(uint64_t address, uint64_t length,
     root = (uint64_t *)(uintptr_t)page_table_stats.root_physical;
 
     for (page = address & ~X64_PAGE_MASK;; page += X64_PMM_PAGE_SIZE) {
-        if (!user_page_accessible(root, page, writable)) {
+        if (!user_page_accessible(root, page, writable, 0)) {
             return 0;
         }
         if (page == last_page) {
             break;
         }
+    }
+    return 1;
+}
+
+int x64_page_table_copy_from_user(void *destination, uint64_t address,
+                                  uint64_t length)
+{
+    uint8_t *target = (uint8_t *)destination;
+    uint64_t *root = (uint64_t *)(uintptr_t)page_table_stats.root_physical;
+    uint64_t copied = 0u;
+
+    if ((length != 0u && destination == 0) ||
+        !x64_page_table_validate_user_range(address, length, 0)) {
+        return 0;
+    }
+    while (copied < length) {
+        uint64_t current = address + copied;
+        uint64_t offset = current & X64_PAGE_MASK;
+        uint64_t physical;
+        uint64_t chunk = X64_PMM_PAGE_SIZE - offset;
+        uint64_t index;
+        const uint8_t *source;
+
+        if (chunk > length - copied) {
+            chunk = length - copied;
+        }
+        if (!user_page_accessible(root, current, 0, &physical)) {
+            return 0;
+        }
+        source = (const uint8_t *)(uintptr_t)(physical + offset);
+        for (index = 0u; index < chunk; index++) {
+            target[copied + index] = source[index];
+        }
+        copied += chunk;
     }
     return 1;
 }

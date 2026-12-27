@@ -67,7 +67,9 @@ The experimental syscall ABI is documented in
 [`arch/x86_64/SYSCALL_ABI.md`](arch/x86_64/SYSCALL_ABI.md). `user-test` enters a
 fixed ring-3 probe that checks `write`, invalid pointers, unknown syscall
 numbers, and `exit`; it does not load arbitrary programs or establish a general
-security boundary. User-frame ownership and the single-mapping lifecycle are
+security boundary. The `write` path validates the full user range and copies
+from PMM-owned user frames into a bounded kernel buffer. User-frame ownership
+and the single-mapping lifecycle are
 documented in [`arch/x86_64/USER_MEMORY.md`](arch/x86_64/USER_MEMORY.md).
 
 The x86_64 kernel also installs handlers for processor exception vectors 0–31

@@ -27,6 +27,10 @@ int x64_page_table_unmap_user_page(uint64_t virtual_address,
 int x64_page_table_validate_user_range(uint64_t address, uint64_t length,
                                        int writable);
 
+/* Copy a fully validated range from PMM-owned user frames into kernel memory. */
+int x64_page_table_copy_from_user(void *destination, uint64_t address,
+                                  uint64_t length);
+
 /* Check PMM ownership, mapping, unmapping, reclamation, and range validation. */
 int x64_page_table_user_mapping_self_test(void);
 

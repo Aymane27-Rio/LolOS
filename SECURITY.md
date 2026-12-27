@@ -87,8 +87,9 @@ read-only executable text, read-only NX data, and an allocated writable NX
 stack page with an absent guard page. The linked source pages stay
 supervisor-only and NX; user text and data are copied into claimed frames.
 It uses two documented syscalls. Its
-`write` implementation checks every user page and copies through a bounded
-kernel buffer; it does not provide general processes, scheduling, or a
+`write` implementation checks the entire range and PMM ownership of each user
+page, then copies via physical identity mappings into a bounded kernel buffer;
+it does not provide general processes, scheduling, or a
 reusable user allocator. User mappings still share the kernel's single page-
 table root. This checkpoint has no mapping for physical memory above 1 GiB,
 MMIO/device windows, general address spaces, external interrupt handling,
