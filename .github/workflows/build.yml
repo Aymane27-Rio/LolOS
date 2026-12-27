@@ -10,6 +10,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
 
     steps:
     - name: Checkout code
@@ -26,6 +29,11 @@ jobs:
 
     - name: Build x86_64 long-mode checkpoint
       run: make x86_64-iso
+
+    - name: Check x86_64 boot image and load permissions
+      run: |
+        grub-file --is-x86-multiboot2 build/x86_64/lolos-x86_64.bin
+        python3 tests/check_x86_64_elf.py build/x86_64/lolos-x86_64.bin
 
     - name: Test x86_64 memory-map normalization
       run: make x86_64-memory-test
