@@ -17,6 +17,7 @@ REGULAR_COMMANDS = [
     ("memmap usable", b"The allocator uses ranges below 1 GiB;"),
     ("pmm", b"Physical page allocator: initialized"),
     ("pmm selftest", b"PMM self-test passed; pages scrubbed on release and reuse."),
+    ("pmm", b"Physical page allocator: initialized"),
     ("echo ci-console-ok", b"ci-console-ok"),
     ("halt", b"CPU halted. Reset the VM to continue."),
 ]
@@ -111,6 +112,25 @@ def verify_module_pages_are_reserved(output):
             usable_end = usable_base + usable_length
             if reserved_start < usable_end and usable_base < reserved_end:
                 raise RuntimeError("a Multiboot module page remains usable")
+
+
+def verify_allocator_counts(output):
+    initial = re.findall(rb"^Free physical pages: (\d+)\r?$", output, re.MULTILINE)
+    reports = re.findall(
+        rb"Managed pages: (\d+)\r?\nFree pages: (\d+)\r?\nAllocated pages: (\d+)\r?",
+        output,
+    )
+    tables = re.findall(rb"^Page-table pages allocated: (\d+)\r?$", output, re.MULTILINE)
+    if len(initial) != 1 or len(reports) != 2 or len(tables) != 1:
+        raise RuntimeError("missing or duplicate allocator statistics")
+    initial_free = int(initial[0])
+    table_pages = int(tables[0])
+    for managed_text, free_text, allocated_text in reports:
+        managed, free, allocated = map(int, (managed_text, free_text, allocated_text))
+        if managed == 0 or free + allocated != managed or allocated < table_pages:
+            raise RuntimeError("inconsistent allocator statistics")
+        if free != initial_free:
+            raise RuntimeError("self-tests changed the free-page count")
 
 
 def stop_qemu(process):
@@ -225,6 +245,8 @@ def run_smoke(iso_path, mode, timeout):
 
         if mode == "module":
             verify_module_pages_are_reserved(output)
+        if mode == "regular":
+            verify_allocator_counts(output)
     except Exception as error:
         failure = error
     finally:
